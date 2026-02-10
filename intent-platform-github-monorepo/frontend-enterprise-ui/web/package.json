@@ -1,0 +1,16 @@
+{
+  "name": "intent-ui",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.22.0",
+    "@mui/material": "^5.15.0",
+    "recharts": "^2.10.0",
+    "keycloak-js": "^24.0.0"
+  }
+}

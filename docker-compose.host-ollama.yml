@@ -1,0 +1,27 @@
+# Use this to skip pulling the Ollama Docker image (~3GB) and use Ollama on your Mac instead.
+#
+# 1. Install Ollama on Mac: https://ollama.com (or: brew install ollama)
+# 2. Start Ollama, pull model: ollama pull llama3  (ollama serve if not already running)
+# 3. Start stack with this override:
+#
+#    docker compose -f docker-compose.yml -f docker-compose.host-ollama.yml up -d --build
+#
+# Backend will use host.docker.internal:11434 (your Mac's Ollama). The "ollama" service
+# is replaced by a tiny placeholder so the compose project stays valid.
+
+services:
+  ollama:
+    image: alpine:3.18
+    container_name: intent-ollama
+    command: ["sleep", "infinity"]
+    ports: []
+    volumes: []
+    restart: unless-stopped
+
+  backend:
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - OLLAMA_HOST=http://host.docker.internal:11434
+    depends_on:
+      - ollama

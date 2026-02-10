@@ -1,0 +1,62 @@
+# RealEstate Intent AI Platform – Unified deployment
+# Ollama (11434) + Backend (8000) + Frontend (Nginx). Frontend on host port 3000 (80 often in use on EC2).
+# To use port 80 as well, add "80:80" under frontend ports and ensure host port 80 is free.
+# After first start: docker exec intent-ollama ollama pull llama3
+
+services:
+  ollama:
+    image: ollama/ollama
+    container_name: intent-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./intent-backend-full-working
+      dockerfile: Dockerfile
+    image: intent-backend:latest
+    container_name: intent-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - OLLAMA_HOST=http://ollama:11434
+      # Use a smaller model on low-RAM instances (e.g. t3.small) to avoid Ollama 500: OLLAMA_MODEL=llama3.2:1b
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3}
+      # LLM generation can be slow; allow up to 3 minutes before backend times out
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-180}
+    depends_on:
+      - ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./intent-frontend-full-working
+      dockerfile: Dockerfile
+      args:
+        # Keycloak auth (not mock). Set in .env for your Keycloak server URL.
+        VITE_USE_MOCK_AUTH: ${VITE_USE_MOCK_AUTH:-false}
+        VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-http://localhost:8080}
+        VITE_KEYCLOAK_REALM: ${VITE_KEYCLOAK_REALM:-intent-platform}
+        VITE_KEYCLOAK_CLIENT_ID: ${VITE_KEYCLOAK_CLIENT_ID:-intent-frontend}
+    image: intent-frontend:latest
+    container_name: intent-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama_data:

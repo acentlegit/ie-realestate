@@ -1,0 +1,13 @@
+{
+  "title": "Intent Platform Dashboard",
+  "panels": [
+    {
+      "title": "Intents Executed",
+      "type": "graph"
+    },
+    {
+      "title": "Auth Failures",
+      "type": "graph"
+    }
+  ]
+}

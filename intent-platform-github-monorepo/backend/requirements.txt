@@ -1,0 +1,10 @@
+
+fastapi
+uvicorn
+python-jose
+requests
+sqlalchemy
+psycopg2-binary
+kafka-python
+ariadne
+prometheus-client

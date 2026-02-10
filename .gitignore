@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tar.gz
+
+# Environment and secrets (do not commit)
+.env
+.env.local
+.env.production
+.env.*.local
+*.pem
+
+# Logs and OS
+*.log
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+venv/
+.venv/
+
+# Archives and zips (optional: remove if you want to track them)
+Archive/
+Zip files/
+*.zip
