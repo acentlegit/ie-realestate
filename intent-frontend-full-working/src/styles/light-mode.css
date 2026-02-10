@@ -1,0 +1,124 @@
+/* Private Banking theme – safe, premium (aligned with living-space.css) */
+
+:root {
+  /* Backgrounds */
+  --bg-app: #F4FCFD;           /* Near white - main app background */
+  --bg-surface: #FFFFFF;        /* Cards / surface */
+  --bg-subtle: #BECDD9;         /* Soft blue-gray */
+  
+  /* Borders & Dividers */
+  --border-soft: #DDE1E3;
+  --border-muted: #51697A;
+  --border-strong: #003152;
+  
+  /* Text */
+  --text-main: #003152;         /* Primary navy */
+  --text-sub: #51697A;          /* Secondary / muted steel blue */
+  --text-muted: #51697A;
+  
+  /* Accent */
+  --accent: #C8A24A;            /* Gold - premium accent */
+  --accent-soft: #F4FCFD;
+  
+  /* Status Colors */
+  --success: #0d7d4a;
+  --danger: #c53030;
+  --warning: #b8860b;
+  
+  /* Typography */
+  --font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', 'Segoe UI', sans-serif;
+  --font-size-base: 14px;
+  --font-size-sm: 12px;
+  --font-size-lg: 16px;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Classy Animations (System Settling, Not Dancing) */
+@keyframes fadeIn {
+  from { 
+    opacity: 0; 
+  }
+  to { 
+    opacity: 1; 
+  }
+}
+
+@keyframes subtlePulse {
+  0%, 100% { 
+    opacity: 1; 
+  }
+  50% { 
+    opacity: 0.7; 
+  }
+}
+
+/* Minimal transitions - system settling only */
+* {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+/* Scrollbar Styling (Light) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-app);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-muted);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-muted);
+}
+
+/* Focus outlines */
+*:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Input Styling */
+input, textarea, select {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  color: var(--text-main);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+}
+
+input:focus, textarea:focus, select:focus {
+  border-color: var(--border-strong);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0,49,82,.08);
+}
+
+/* Button Styling */
+button {
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  cursor: pointer;
+  border: none;
+}

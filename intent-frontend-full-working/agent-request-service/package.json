@@ -1,0 +1,16 @@
+{
+  "name": "agent-request-service",
+  "version": "1.0.0",
+  "description": "Agent request API for Real Estate Intent AI Platform – list, create, accept, reject, close buyer requests",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": ["agent-request", "intent-platform", "real-estate"],
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2"
+  }
+}
