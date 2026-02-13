@@ -10,7 +10,7 @@ function PrivateRoute({ children }) {
   return isAuthenticated() ? children : <Navigate to="/" />;
 }
 
-/** After login: buyer → Living Space (Intent) directly; other roles → Dashboard. */
+/** After login: buyer → Intent (Living Space); seller/agent/lender/inspector/admin → Dashboard. */
 function AuthRedirect() {
   const role = getRole();
   if (role === "buyer") {
@@ -19,10 +19,10 @@ function AuthRedirect() {
   return <Navigate to="/dashboard" replace />;
 }
 
-/** Buyer sees Intent (Living Space); agent/seller/admin see dashboard (Agent/Seller/Admin view). */
+/** Buyer sees Intent (Living Space); agent/seller/lender/inspector/admin see dashboard. */
 function IntentRoute({ children }) {
   const role = getRole();
-  if (role === "seller" || role === "property_owner" || role === "agent" || role === "admin" || role === "superuser") {
+  if (role === "seller" || role === "property_owner" || role === "agent" || role === "lender" || role === "inspector" || role === "legal" || role === "admin" || role === "superuser") {
     return <Navigate to="/dashboard" replace />;
   }
   return children;

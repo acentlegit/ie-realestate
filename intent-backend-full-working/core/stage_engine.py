@@ -7,8 +7,10 @@ from db.models import Action, Session
 from db.session_repo import update_stage
 
 
-# Outcomes that count as "done" for stage progression
+# Outcomes that count as "done" for stage progression (task actions)
 COMPLETED_OUTCOMES = frozenset({"COMPLETED", "DEFERRED", "CANCELLED", "SKIPPED"})
+# Document actions: only VERIFIED or REJECTED count as done (upload alone does NOT advance stage)
+DOCUMENT_DONE_OUTCOMES = frozenset({"VERIFIED", "REJECTED"})
 
 
 def advance_stage_if_satisfied(session_id: str) -> bool:
@@ -42,8 +44,14 @@ def advance_stage_if_satisfied(session_id: str) -> bool:
                 new_stage = "ACTIONS_IN_PROGRESS"
 
         # Rule: ACTIONS_IN_PROGRESS and all actions completed → SETTLEMENT
+        # Document actions: done only when VERIFIED or REJECTED (never on upload alone)
         elif current == "ACTIONS_IN_PROGRESS" and actions:
-            if all((a.outcome or "").strip() in COMPLETED_OUTCOMES for a in actions):
+            def action_satisfied(a):
+                out = (a.outcome or "").strip()
+                if getattr(a, "evidence_type", None) or getattr(a, "action_type", None) == "DOCUMENT_SUBMITTED":
+                    return out in DOCUMENT_DONE_OUTCOMES
+                return out in COMPLETED_OUTCOMES
+            if all(action_satisfied(a) for a in actions):
                 new_stage = "SETTLEMENT"
 
         # SETTLEMENT → CLOSED is only via explicit API (e.g. confirm settlement endpoint)

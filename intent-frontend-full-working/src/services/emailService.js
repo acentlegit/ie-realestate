@@ -101,17 +101,22 @@ export async function sendEmail({ to, template, data, subject, html, text, gener
       responses.map(async (response, idx) => {
         if (response.status === "fulfilled") {
           const res = response.value;
-          if (res.ok) {
-            const result = await res.json();
-            // Handle skipped emails (invalid email addresses) - don't treat as error
+          let result;
+          try {
+            result = await res.json();
+          } catch {
+            result = {};
+          }
+          // Backend may return 200 with { ok: false } when SendGrid fails (e.g. invalid key) to avoid 500
+          const sendOk = res.ok && result.ok !== false;
+          if (sendOk) {
             if (result.skipped) {
               return { success: true, skipped: true, recipient: recipients[idx], result };
             }
             return { success: true, recipient: recipients[idx], result };
-          } else {
-            const errorText = await res.text();
-            return { success: false, recipient: recipients[idx], error: errorText };
           }
+          const errorText = result.message || "Send failed";
+          return { success: false, recipient: recipients[idx], error: errorText };
         } else {
           return { success: false, recipient: recipients[idx], error: response.reason };
         }

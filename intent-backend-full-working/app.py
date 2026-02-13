@@ -1,4 +1,8 @@
-from fastapi import FastAPI, Depends, Body
+from dotenv import load_dotenv
+load_dotenv()  # Load .env so DATABASE_URL and others are set before engines/db use them
+
+from fastapi import FastAPI, Depends, Body, status
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -72,11 +76,65 @@ app.add_middleware(
 app.include_router(engines_router)
 
 
-# Stub email endpoint so frontend does not get 405 when no email service is deployed
+@app.get("/")
+def root():
+    """Quick check that the server is running. Use /v1/health for Ollama status."""
+    return {"status": "ok", "message": "Intent Engine (Unified). Health: GET /v1/health"}
+
+
+# Email: SendGrid when SENDGRID_API_KEY is set; otherwise stub so UI does not break
+from services.sendgrid_email import is_configured as sendgrid_configured, send_email as sendgrid_send, debug_info as sendgrid_debug_info
+
 @app.post("/api/email/v1/send")
-def email_send_stub(payload: Optional[dict] = Body(None)):
-    """No-op when no email service; returns 200 so UI does not show failure."""
-    return {"ok": True, "message": "Email service not configured (stub)"}
+def email_send(payload: Optional[dict] = Body(None)):
+    """Send email via SendGrid. Payload: to, subject, html, text, template, data, generateDocx."""
+    if not payload:
+        return {"ok": False, "message": "Missing payload"}
+    to_addr = payload.get("to") or ""
+    subject = payload.get("subject") or "Message from Real Estate Intent Platform"
+    html = payload.get("html")
+    text = payload.get("text")
+    if not sendgrid_configured():
+        return {"ok": True, "message": "Email service not configured (stub)"}
+    ok, err = sendgrid_send(to_email=to_addr, subject=subject, html_content=html, text_content=text)
+    if ok:
+        return {"ok": True, "message": "Sent"}
+    # Return 200 with ok: false so frontend does not see 500 (expected failure: bad key, rate limit, etc.)
+    return {"ok": False, "message": err or "Send failed"}
+
+@app.get("/api/email/v1/status")
+def email_status():
+    """Check if SendGrid is configured (key length and preview, no secret)."""
+    return sendgrid_debug_info()
+
+@app.post("/api/email/v1/test")
+def email_test(payload: Optional[dict] = Body(None)):
+    """Send a test email to the given address. Body: { \"to\": \"your@email.com\" }. Use this to verify SendGrid (e.g. from Postman or curl)."""
+    to_addr = (payload or {}).get("to") or ""
+    if not to_addr or "@" not in to_addr:
+        return {"ok": False, "message": "Provide JSON body with 'to' email address"}
+    if not sendgrid_configured():
+        return {"ok": False, "message": "SENDGRID_API_KEY not set"}
+    ok, err = sendgrid_send(
+        to_email=to_addr,
+        subject="Acentle Email Test",
+        text_content="This is a test email from the Real Estate Intent AI Platform. SendGrid is working.",
+        html_content="<p>This is a test email from the <b>Real Estate Intent AI Platform</b>. SendGrid is working.</p>",
+    )
+    if ok:
+        return {"ok": True, "message": "Test email sent to " + to_addr}
+    hint = ""
+    if err and "401" in err:
+        hint = " Create a new API key in SendGrid (Settings → API Keys) with 'Mail Send' permission and update .env."
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "ok": False,
+            "message": err or "Send failed",
+            "hint": hint,
+            "sendgrid_status": sendgrid_debug_info(),
+        },
+    )
 
 @app.post("/intent/make_offer")
 def make_offer(payload: dict, user=Depends(get_current_user)):

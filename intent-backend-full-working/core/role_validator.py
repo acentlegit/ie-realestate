@@ -1,6 +1,9 @@
 """
 Backend-only role validation. Frontend never decides permissions.
 canPerform(role, stage, actionType) is the single rule engine.
+
+Upload != Verify: Buyer uploads are submission only. Only the owning
+professional role (Lender / Inspector / Legal / Admin) can set VERIFIED/REJECTED.
 """
 from db.models import SESSION_STAGES
 
@@ -17,7 +20,20 @@ ACTION_REJECT_OFFER = "REJECT_OFFER"
 ACTION_CLOSE_REQUEST = "CLOSE_REQUEST"
 ACTION_CREATE_INTENT = "CREATE_INTENT"
 ACTION_CONFIRM_DECISIONS = "CONFIRM_DECISIONS"
-ACTION_UPDATE_OUTCOME = "UPDATE_OUTCOME"  # mark action item done
+ACTION_UPDATE_OUTCOME = "UPDATE_OUTCOME"  # mark action item done (task complete)
+ACTION_VERIFY_DOCUMENT = "VERIFY_DOCUMENT"  # VERIFIED/REJECTED only by owning role
+
+# Document type -> roles allowed to set outcome VERIFIED/REJECTED (Buyer and Agent never verify)
+EVIDENCE_TYPE_VERIFIER = {
+    "INCOME_PROOF": ["lender"],
+    "BANK_STATEMENTS": ["lender"],
+    "BANK_STATEMENT": ["lender"],
+    "PROPERTY_ID": ["inspector", "legal"],
+    "AGREEMENT": ["inspector", "legal"],
+    "IDENTITY": ["admin"],
+    "KYC": ["admin"],
+    "ADDRESS_PROOF": ["admin", "legal"],
+}
 
 # Rules: (role, stage, action_type) -> allowed
 _RULES = {
@@ -76,3 +92,19 @@ def can_perform(role: str, stage: str, action_type: str) -> bool:
         return True
 
     return False
+
+
+def can_verify_document(role: str, evidence_type: str) -> bool:
+    """
+    Backend-only: can this role set outcome VERIFIED/REJECTED for this evidence type?
+    Buyer and Agent never verify. Only owning professional role does.
+    """
+    if not role or not evidence_type:
+        return False
+    role = (role or "").lower()
+    evidence_type = (evidence_type or "").upper().replace(" ", "_")
+    allowed = EVIDENCE_TYPE_VERIFIER.get(evidence_type)
+    if not allowed:
+        # Unknown type: allow lender, admin, inspector, legal for flexibility
+        return role in ("lender", "admin", "inspector", "legal", "superuser")
+    return role in [r.lower() for r in allowed] or role == "superuser"

@@ -20,8 +20,8 @@ export default defineConfig({
       '/api/risk': { target: 'http://localhost:7005', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/risk/, '') },
       '/api/explainability': { target: 'http://localhost:7006', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/explainability/, '') },
       '/api/evidence': { target: 'http://localhost:7007', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/evidence/, '') },
-      // Email service: proxy /api/email -> email backend (default port 7008)
-      '/api/email': { target: 'http://localhost:7008', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/email/, '') },
+      // Email: unified backend (8000) handles SendGrid; no separate email service needed
+      '/api/email': { target: `http://localhost:${process.env.VITE_UNIFIED_ENGINE_PORT || 8000}`, changeOrigin: true },
       // Video (LiveKit token): proxy /api/video -> token server so same-origin in dev
       '/api/video': { target: 'http://localhost:3001', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/video/, '') },
       // RERA (data.gov.in): proxy to avoid CORS when calling from browser

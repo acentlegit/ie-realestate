@@ -68,6 +68,9 @@ def get_actions_by_intent(intent_id: str):
                 "order": r.order_num or i + 1,
                 "outcome": r.outcome,
                 "guidance": r.guidance,
+                "actionType": getattr(r, "action_type", None),
+                "evidenceType": getattr(r, "evidence_type", None),
+                "evidenceId": getattr(r, "evidence_id", None),
             }
             for i, r in enumerate(rows)
         ]
@@ -107,6 +110,8 @@ def save_actions(intent_id: str, actions: list, intent_data: dict = None):
                 guidance=a.get("guidance") or "",
                 order_num=a.get("order", i + 1),
                 outcome=a.get("outcome"),
+                action_type=a.get("actionType") or a.get("action_type"),
+                evidence_type=a.get("evidenceType") or a.get("evidence_type"),
             )
             db.add(row)
         db.commit()
@@ -115,7 +120,7 @@ def save_actions(intent_id: str, actions: list, intent_data: dict = None):
             advance_stage_if_satisfied(session_id)
             try:
                 from events.session_events import publish
-                publish(session_id, "action_created", {"actions": [{"actionId": a.get("actionId") or a.get("id"), "description": a.get("description"), "order": a.get("order", i+1), "outcome": a.get("outcome")} for i, a in enumerate(actions)]})
+                publish(session_id, "action_created", {"actions": [{"actionId": a.get("actionId") or a.get("id"), "description": a.get("description"), "order": a.get("order", i+1), "outcome": a.get("outcome"), "actionType": a.get("actionType") or a.get("action_type"), "evidenceType": a.get("evidenceType") or a.get("evidence_type")} for i, a in enumerate(actions)]})
             except Exception:
                 pass
         return True
@@ -150,3 +155,45 @@ def update_action_outcome(action_id: str, outcome: str, user_id: str = None, rea
         except Exception:
             pass
         return False
+
+
+def add_document_action(intent_id: str, evidence_type: str, uploaded_by_role: str, description: str = None, intent_data: dict = None, evidence_id: str = None):
+    """
+    Create a single DOCUMENT_SUBMITTED action (buyer upload flow).
+    Upload != Verify: outcome stays None until Lender/Inspector/Admin sets VERIFIED or REJECTED.
+    evidence_id links to evidence for document preview. Returns (action_id, session_id) or (None, None) on failure.
+    """
+    import os
+    import uuid
+    if not os.getenv("DATABASE_URL"):
+        return None, None
+    session_id = get_or_create_session_id(intent_id, intent_data or {})
+    if not _ensure_intent_exists(intent_id, intent_data):
+        return None, None
+    action_id = str(uuid.uuid4())
+    desc = description or f"{evidence_type.replace('_', ' ').title()} submitted – pending verification"
+    try:
+        db = SessionLocal()
+        max_order = db.query(Action).filter(Action.intent_id == intent_id).count()
+        row = Action(
+            id=action_id,
+            session_id=session_id,
+            intent_id=intent_id,
+            description=desc,
+            action_type="DOCUMENT_SUBMITTED",
+            evidence_type=evidence_type,
+            evidence_id=evidence_id,
+            order_num=max_order + 1,
+            outcome=None,
+        )
+        db.add(row)
+        db.commit()
+        db.close()
+        return action_id, session_id
+    except Exception:
+        try:
+            db.rollback()
+            db.close()
+        except Exception:
+            pass
+        return None, None

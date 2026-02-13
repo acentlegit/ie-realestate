@@ -4,6 +4,32 @@ The app uses **Keycloak** for authentication and **realm roles** for role-based 
 
 ---
 
+## Test users (same password for all)
+
+Use these **username** / **password** logins in Keycloak (realm `intent-platform`). Create them in Keycloak Admin → Users, or run `./deploy/keycloak-create-test-users.sh`.
+
+| Role     | Username   | Password  | Realm role to assign |
+|----------|------------|-----------|------------------------|
+| Agent    | `agent1`   | `password`| `agent`               |
+| Seller   | `seller1`  | `password`| `seller`              |
+| Buyer    | `buyer1`   | `password`| `buyer`               |
+| Lender   | `lender1`  | `password`| `lender`              |
+| Inspector/Title | `inspector1` or `title1` | `password` | `inspector` |
+| Admin    | `admin1`   | `password`| `admin`               |
+
+**Summary:** agent1, seller1, buyer1, lender1, inspector1, admin1 — **password** for all.
+
+To create all of these users (and the realm/roles if missing) in one go, run from the project root:
+
+```bash
+chmod +x deploy/keycloak-create-test-users.sh
+./deploy/keycloak-create-test-users.sh
+```
+
+(Keycloak must be running at `http://localhost:8080` with admin/admin, or set `KEYCLOAK_URL`, `ADMIN_USER`, `ADMIN_PASS`.)
+
+---
+
 ## Do it in EC2 Keycloak Admin
 
 **Yes – you can create all roles and users in your EC2 Keycloak admin.**

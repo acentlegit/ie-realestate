@@ -106,7 +106,7 @@ Schema: { "decision": "ALLOW" | "DENY" | "REVIEW", "reason": string, "checks": [
 
 
 def get_decisions(intent: dict, compliance_status: str, existing_decisions: list) -> dict:
-    """Generate decisions via Ollama. Always generate exactly 4: Property, Agent, Bank/Lender, Down Payment."""
+    """Generate decisions via Ollama. Always generate exactly 4: Property, Agent, Bank/Lender, Down Payment. Uses intent location and budget."""
     system = """You are a decision engine for real estate intents. Output ONLY a JSON object.
 Schema: {
   "decisions": [
@@ -119,12 +119,18 @@ Schema: {
     }
   ],
   "lifecycleState": "AWAITING_DECISIONS"
-}"""
+}
+CRITICAL: Use ONLY the user's stated location and budget. Property options must be in that city/location. Loan and down payment amounts must be calculated for that budget (e.g. 1.5 crore = 15000000, 80% LTV = loan 12000000). Do not use example numbers like 45L or 36L unless they match the user's budget."""
+    payload = intent.get("payload") or {}
+    extracted = intent.get("extractedInfo") or {}
+    location = payload.get("location") or extracted.get("location") or extracted.get("city") or ""
+    budget = payload.get("budget") or extracted.get("budget")
+    user_text = (intent.get("text") or intent.get("originalText") or "").strip()
     prompt = (
-        f"Intent: {intent.get('type')}. Payload: {json.dumps(intent.get('payload') or {})}. Compliance: {compliance_status}. "
-        "Generate exactly 4 decisions in this order: (1) PROPERTY_SELECTION - property type/location options, "
-        "(2) AGENT_SELECTION - agent options, (3) FINANCING_OPTION - loan/lender options, (4) DOWN_PAYMENT - down payment options. "
-        "Each decision must have 2-4 options with id, label, description, recommended. Return JSON only."
+        f"User said: \"{user_text or 'Not provided'}\". "
+        f"Intent type: {intent.get('type')}. Location: {location or 'not specified'}. Budget: {budget or 'not specified'} (use as stated - e.g. 1.5 crore = 1.5 Crore, 45L = 45 Lakh). "
+        f"Compliance: {compliance_status}. "
+        "Generate exactly 4 decisions: (1) PROPERTY_SELECTION - 2-4 options IN the user's location, matching their budget; (2) AGENT_SELECTION - 2-4 agents; (3) FINANCING_OPTION - 2-4 lenders with loan amounts and rates FOR the user's budget; (4) DOWN_PAYMENT - 2-4 options as percentage and amount FOR the user's budget. Use ONLY the user's location and budget. Return JSON only."
     )
     out = _generate(prompt, system=system)
     data = _parse_json_block(out)

@@ -57,3 +57,32 @@ Then start the frontend (e.g. `npm run dev`). All intent, compliance, decisions,
 ## Note on `/intent/make_offer`
 
 The existing `/intent/make_offer` route still uses Keycloak (OIDC) and Kafka. For engine-only usage you do not need them; only the routes above are used when the frontend is in unified-engine mode.
+
+---
+
+## Why Ollama might fail (troubleshooting)
+
+**Ollama is used by the backend, not the browser.** The frontend calls your unified backend (port 8000); the backend then calls Ollama. So “Ollama connected to my project” means: **the backend process must be able to reach the Ollama API**.
+
+1. **Check what the backend is using**  
+   `GET http://localhost:8000/v1/health` returns `ollama_url` and `ollama` (`"connected"` or `"disconnected"`). That URL is where the backend is trying to reach Ollama.
+
+2. **Backend runs on your machine (e.g. `uvicorn` on Mac/Windows)**  
+   - Default: backend uses `OLLAMA_HOST=http://localhost:11434`.  
+   - Ollama must be running on the **same machine** and listening on port 11434.  
+   - If Ollama is in Docker, publish the port: `ports: ["11434:11434"]` so `localhost:11434` on the host reaches it.  
+   - Pull the model: `ollama pull llama3` (or set `OLLAMA_MODEL` to a model you have).
+
+3. **Backend runs inside Docker**  
+   - From inside the container, `localhost` is the container, not your host or another container.  
+   - Set `OLLAMA_HOST=http://ollama:11434` (or your Ollama service name) in the backend’s environment so it can reach the Ollama container.  
+   - In `docker-compose.api-only.yml` the backend already has `OLLAMA_HOST=http://ollama:11434`; use the same idea if your setup differs.
+
+4. **Ollama on host, backend in Docker**  
+   - Use the host’s address from the container, e.g. `OLLAMA_HOST=http://host.docker.internal:11434` (Mac/Windows).
+
+5. **Model missing or wrong**  
+   - Backend uses `OLLAMA_MODEL` (default `llama3`). Run `ollama pull llama3` or set `OLLAMA_MODEL` to a model you’ve pulled.
+
+6. **Timeouts**  
+   - If requests fail after a while, increase `OLLAMA_TIMEOUT` (default 60 seconds).

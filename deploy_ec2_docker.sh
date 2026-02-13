@@ -109,7 +109,7 @@ ssh -i "$KEY_FILE" -o StrictHostKeyChecking=no "$REMOTE" "docker exec intent-oll
 
 echo ""
 echo "✅ Deploy finished."
-echo "   🌐 Open: http://$EC2_IP"
+echo "   🌐 Open: http://$EC2_IP:3000"
 echo ""
-echo "   Health: curl http://$EC2_IP/v1/health"
+echo "   Health: curl http://$EC2_IP:3000/v1/health"
 echo "   Logs:   ssh -i \"$KEY_FILE\" $REMOTE 'cd $REMOTE_DIR && docker compose logs -f'"

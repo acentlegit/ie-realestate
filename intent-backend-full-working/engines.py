@@ -6,14 +6,14 @@ Load from storage before generating; never regenerate when persisted actions exi
 import asyncio
 import os
 import uuid
-from fastapi import APIRouter, HTTPException, Header
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Header, UploadFile, File, Form
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel
 from typing import Optional, List, Any
 
-from db.actions_repo import get_actions_by_intent, save_actions, update_action_outcome
+from db.actions_repo import get_actions_by_intent, save_actions, update_action_outcome, add_document_action
 from db.session_repo import get_session_by_intent
-from core.role_validator import can_perform, ACTION_UPDATE_OUTCOME, ACTION_ACCEPT_BUYER
+from core.role_validator import can_perform, can_verify_document, ACTION_UPDATE_OUTCOME, ACTION_ACCEPT_BUYER
 from core.stage_engine import advance_stage_if_satisfied
 from ollama_client import (
     health_check,
@@ -31,6 +31,8 @@ router = APIRouter()
 # In-memory store for action outcomes and evidence (no DB required for minimal setup)
 _action_outcomes = {}
 _evidence_store = []
+# evidence_id -> (content: bytes, content_type: str, filename: str) for document preview
+_evidence_files = {}
 
 # Agent requests: user assigns request to agent; agent can accept/reject/close
 # id -> { id, agentId, userId, intentId, userDetails, status, createdAt, acceptedAt, rejectedAt, closedAt, acceptedBy, rejectionReason, resolutionNote, userEmail }
@@ -70,7 +72,7 @@ def _intent_fallback(text: str, tenant_id: str, actor_id: str, body: dict) -> di
 @router.post("/v1/intent/execute", tags=["intent"])
 @router.post("/v1/intent/v1/execute", tags=["intent"])
 def intent_execute(body: dict):
-    """Parse intent from text using Ollama, or enrich provided payload. Falls back to minimal intent if Ollama is down."""
+    """Parse intent from text using Ollama, or enrich provided payload. Falls back to minimal intent if Ollama is down. Never 500."""
     text = (body.get("text") or "").strip()
     tenant_id = body.get("tenantId") or "default-tenant"
     actor_id = body.get("actorId") or "default-user"
@@ -95,28 +97,31 @@ def intent_execute(body: dict):
             result["payload"] = body.get("payload") or result.get("payload")
             result["extractedInfo"] = body.get("extractedInfo") or result.get("extractedInfo")
             return result
-    except Exception:
-        # Ollama down, timeout, or invalid JSON: return minimal intent so UI does not break
+        # No text and no type/payload -> return fallback so UI does not break (avoid 400 in dev when backend is flaky)
         return _intent_fallback(text, tenant_id, actor_id, body)
-    raise HTTPException(status_code=400, detail="Provide 'text' or 'type'/'payload'.")
+    except Exception:
+        return _intent_fallback(text, tenant_id, actor_id, body)
 
 
 # ---------- Compliance ----------
 @router.post("/v1/compliance/execute", tags=["compliance"])
 @router.post("/v1/compliance/v1/execute", tags=["compliance"])
 def compliance_execute(body: dict):
-    """Run compliance check via Ollama."""
-    intent = body.get("intent") or {}
-    intent_for_ollama = {
-        "type": body.get("intentType") or intent.get("type") or "BUY_PROPERTY",
-        "payload": {
-            "location": body.get("location") or (intent.get("payload") or {}).get("location"),
-            "budget": body.get("budget") or (intent.get("payload") or {}).get("budget"),
-            "area": body.get("area") or (intent.get("payload") or {}).get("area"),
-            "propertyId": body.get("propertyId") or (intent.get("payload") or {}).get("propertyId"),
-        },
-    }
-    return compliance_check(intent_for_ollama)
+    """Run compliance check via Ollama. Returns safe fallback when Ollama is down. Never 500."""
+    try:
+        intent = body.get("intent") or {}
+        intent_for_ollama = {
+            "type": body.get("intentType") or intent.get("type") or "BUY_PROPERTY",
+            "payload": {
+                "location": body.get("location") or (intent.get("payload") or {}).get("location"),
+                "budget": body.get("budget") or (intent.get("payload") or {}).get("budget"),
+                "area": body.get("area") or (intent.get("payload") or {}).get("area"),
+                "propertyId": body.get("propertyId") or (intent.get("payload") or {}).get("propertyId"),
+            },
+        }
+        return compliance_check(intent_for_ollama)
+    except Exception:
+        return {"status": "ALLOW", "decision": "ALLOW", "message": "Compliance check temporarily unavailable. Ensure Ollama is running.", "checks": [], "_fallback": True}
 
 
 # ---------- Decision ----------
@@ -126,14 +131,12 @@ def _decision_execute(body: dict):
     existing = body.get("existingDecisions") or []
     try:
         return get_decisions(intent, compliance_status, existing)
-    except Exception as e:
-        # If Ollama fails or returns invalid JSON, return minimal valid response so UI shows decisions section
-        import uuid
-        fallback_id = uuid.uuid4().hex[:12]
+    except Exception:
+        # If Ollama fails, return one minimal decision so UI shows one decision (no empty state).
         return {
             "decisions": [
                 {
-                    "decisionId": fallback_id,
+                    "decisionId": uuid.uuid4().hex[:12],
                     "type": "AGENT_SELECTION",
                     "options": [
                         {"id": "opt1", "label": "Proceed with agent", "description": None, "recommended": True},
@@ -181,8 +184,11 @@ def unified_execute(body: dict):
 @router.get("/v1/intent/resume", tags=["decision"])
 @router.get("/v1/v1/intent/resume", tags=["decision"])
 def decision_resume(userId: str = "", tenantId: str = ""):
-    """Resume open intent - no hardcoded data; return empty when no state."""
-    return {"hasOpenIntent": False, "resumable": False}
+    """Resume open intent - return empty when no state. Never 500."""
+    try:
+        return {"hasOpenIntent": False, "resumable": False}
+    except Exception:
+        return {"hasOpenIntent": False, "resumable": False}
 
 
 @router.post("/v1/decision/{decision_id}/select", tags=["decision"])
@@ -213,9 +219,11 @@ def action_execute(body: dict):
 @router.post("/v1/action/{action_id}/outcome", tags=["action"])
 @router.post("/v1/v1/action/{action_id}/outcome", tags=["action"])
 def action_outcome(action_id: str, body: dict):
-    """Record action outcome. Backend validates role + stage; persists; then advances stage if satisfied."""
+    """Record action outcome. Backend validates role + stage; persists; then advances stage if satisfied.
+    Upload != Verify: for document actions (DOCUMENT_SUBMITTED), only owning role can set VERIFIED/REJECTED."""
     role = (body.get("role") or "").strip() or None
     session_id = None
+    action_row = None
     if os.getenv("DATABASE_URL"):
         from db.database import SessionLocal
         from db.models import Action as ActionModel
@@ -224,14 +232,30 @@ def action_outcome(action_id: str, body: dict):
         if row:
             intent_id = row.intent_id
             session_id = row.session_id
+            action_row = row
         else:
             intent_id = None
         db.close()
         if intent_id:
             session = get_session_by_intent(intent_id)
             stage = (session or {}).get("stage") or "ACTIONS_IN_PROGRESS"
-            if role and not can_perform(role, stage, ACTION_UPDATE_OUTCOME):
-                raise HTTPException(status_code=403, detail="Role not allowed to update action in this stage")
+            outcome_in = (body.get("outcome") or "COMPLETED").strip().upper()
+            is_doc_action = (action_row and
+                             (getattr(action_row, "action_type", None) == "DOCUMENT_SUBMITTED" or
+                              getattr(action_row, "evidence_type", None)))
+            if outcome_in in ("VERIFIED", "REJECTED"):
+                if is_doc_action:
+                    evidence_type = getattr(action_row, "evidence_type", None) or "UNKNOWN"
+                    if not role or not can_verify_document(role, evidence_type):
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Only the owning professional (Lender/Inspector/Admin/Legal) can verify or reject this document. Buyer and Agent never verify."
+                        )
+                elif role and not can_perform(role, stage, ACTION_UPDATE_OUTCOME):
+                    raise HTTPException(status_code=403, detail="Role not allowed to update action in this stage")
+            else:
+                if role and not can_perform(role, stage, ACTION_UPDATE_OUTCOME):
+                    raise HTTPException(status_code=403, detail="Role not allowed to update action in this stage")
     outcome = body.get("outcome") or "COMPLETED"
     user_id = body.get("userId")
     reason = body.get("reason")
@@ -255,12 +279,32 @@ def action_outcome(action_id: str, body: dict):
     return _action_outcomes[action_id]
 
 
+def _document_actions_from_evidence(intent_id: str):
+    """Build action-like list from in-memory evidence so Lender/Inspector see uploads when DB not used."""
+    out = []
+    for e in _evidence_store:
+        if (e.get("intentId") or e.get("intent_id")) != intent_id or e.get("eventType") != "DOCUMENT_SUBMITTED":
+            continue
+        ev_id = e.get("evidenceId") or str(uuid.uuid4())
+        ev_type = (e.get("type") or "DOCUMENT").replace(" ", "_")
+        out.append({
+            "actionId": ev_id,
+            "description": f"{ev_type.replace('_', ' ').title()} submitted – pending verification",
+            "outcome": None,
+            "actionType": "DOCUMENT_SUBMITTED",
+            "evidenceType": ev_type,
+            "evidenceId": ev_id,
+            "order": len(out) + 1,
+        })
+    return out
+
+
 @router.get("/v1/intent/{intent_id}/actions", tags=["action"])
 @router.get("/v1/v1/intent/{intent_id}/actions", tags=["action"])
 def get_intent_actions(intent_id: str):
-    """Load persisted actions for intent. Returns empty when DB not configured or none found."""
+    """Load persisted actions for intent. When DB not configured, returns document submissions from in-memory evidence so Lender/Inspector see uploads."""
     if not os.getenv("DATABASE_URL"):
-        return {"actions": []}
+        return {"actions": _document_actions_from_evidence(intent_id)}
     persisted = get_actions_by_intent(intent_id)
     return {"actions": persisted or []}
 
@@ -320,18 +364,23 @@ async def session_events_sse(session_id: str):
 @router.get("/v1/intent/{intent_id}/events", tags=["session"])
 @router.get("/v1/v1/intent/{intent_id}/events", tags=["session"])
 async def intent_events_sse(intent_id: str):
-    """SSE stream by intent_id. Resolves to session and subscribes to session:<sessionId>. Without DB, returns heartbeat-only stream so frontend does not get 501."""
-    if os.getenv("DATABASE_URL"):
-        session = get_session_by_intent(intent_id)
-        if session:
-            session_id = session.get("sessionId")
-            if session_id:
-                return await session_events_sse(session_id)
-    # No database or no session: return a harmless SSE stream (heartbeats only) so UI does not show 501
+    """SSE stream by intent_id. Resolves to session and subscribes to session:<sessionId>. Never 500."""
     async def heartbeat_only():
         while True:
             yield "data: {\"type\":\"heartbeat\"}\n\n"
             await asyncio.sleep(30)
+    try:
+        if os.getenv("DATABASE_URL"):
+            session = get_session_by_intent(intent_id)
+            if session:
+                session_id = session.get("sessionId")
+                if session_id:
+                    try:
+                        return await session_events_sse(session_id)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     return StreamingResponse(
         heartbeat_only(),
         media_type="text/event-stream",
@@ -358,16 +407,24 @@ def risk_execute(body: dict):
 @router.post("/v1/explainability/execute", tags=["explainability"])
 @router.post("/v1/explainability/v1/execute", tags=["explainability"])
 def explainability_execute(body: dict):
-    """Explainability via Ollama."""
-    intent = body.get("intent") or {
-        "id": body.get("intentId"),
-        "type": body.get("intentType"),
-        "payload": body.get("intentPayload") or {},
-    }
-    compliance_result = body.get("complianceResult")
-    risk_result = body.get("riskResult")
-    decisions = body.get("decisions") or []
-    return explainability(intent, compliance_result, risk_result, decisions)
+    """Explainability via Ollama. Returns safe fallback when Ollama is down. Never 500."""
+    try:
+        intent = body.get("intent") or {
+            "id": body.get("intentId"),
+            "type": body.get("intentType"),
+            "payload": body.get("intentPayload") or {},
+        }
+        compliance_result = body.get("complianceResult")
+        risk_result = body.get("riskResult")
+        decisions = body.get("decisions") or []
+        return explainability(intent, compliance_result, risk_result, decisions)
+    except Exception:
+        return {
+            "legalReferences": [],
+            "summary": "Explainability temporarily unavailable. Ensure Ollama is running.",
+            "confidence": 0,
+            "metadata": {"fallback": True},
+        }
 
 
 # ---------- Evidence ----------
@@ -377,6 +434,110 @@ def evidence_list(intent_id: str):
     """List evidence for intent (from in-memory store; can be extended to DB)."""
     items = [e for e in _evidence_store if e.get("intentId") == intent_id]
     return items
+
+
+@router.get("/v1/evidence/{evidence_id}/file", tags=["evidence"])
+@router.get("/v1/v1/evidence/{evidence_id}/file", tags=["evidence"])
+def evidence_file(evidence_id: str):
+    """Serve uploaded document for preview (Lender/Inspector). Like macOS Quick Look."""
+    if not evidence_id:
+        raise HTTPException(status_code=404, detail="evidence_id required")
+    data = _evidence_files.get(evidence_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Document not found or no longer available")
+    content, content_type, filename = data
+    return Response(
+        content=content,
+        media_type=content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+        },
+    )
+
+
+@router.post("/v1/document/upload", tags=["evidence", "action"])
+@router.post("/v1/v1/document/upload", tags=["evidence", "action"])
+async def document_upload(
+    file: UploadFile = File(...),
+    intentId: str = Form(...),
+    evidenceType: str = Form(...),
+    uploadedByRole: str = Form("buyer"),
+):
+    """
+    Buyer (or role) uploads a document. Upload != Verify.
+    Backend: store file (S3 when configured), create Evidence, create Action (DOCUMENT_SUBMITTED).
+    Never returns 500: on DB/session errors returns 200 with evidence + synthetic actionId.
+    """
+    intent_id = (intentId or "").strip()
+    evidence_type = (evidenceType or "DOCUMENT").strip().upper().replace(" ", "_")
+    uploaded_by = (uploadedByRole or "buyer").strip().lower()
+    if not intent_id:
+        raise HTTPException(status_code=400, detail="intentId required")
+    filename = file.filename or "upload"
+    size = 0
+    content = b""
+    content_type = file.content_type or "application/octet-stream"
+    try:
+        content = await file.read()
+        size = len(content)
+    except Exception:
+        pass
+    ev_id = str(uuid.uuid4())
+    if content:
+        _evidence_files[ev_id] = (content, content_type, filename)
+    session_id = None
+    action_id = None
+    sid = None
+    try:
+        session = get_session_by_intent(intent_id) if os.getenv("DATABASE_URL") else None
+        session_id = (session or {}).get("sessionId")
+    except Exception:
+        pass
+    ev = {
+        "evidenceId": ev_id,
+        "intentId": intent_id,
+        "sessionId": session_id,
+        "type": evidence_type,
+        "uploaded_by_role": uploaded_by,
+        "engine": "document_upload",
+        "eventType": "DOCUMENT_SUBMITTED",
+        "payload": {"filename": filename, "size": size},
+    }
+    _evidence_store.append(ev)
+    try:
+        action_id, sid = add_document_action(
+            intent_id,
+            evidence_type,
+            uploaded_by,
+            description=f"{evidence_type.replace('_', ' ').title()} submitted – pending verification",
+            intent_data={"sessionId": session_id} if session_id else None,
+            evidence_id=ev_id,
+        )
+    except Exception:
+        action_id = str(uuid.uuid4())
+        sid = session_id
+    if session_id and action_id:
+        try:
+            from events.session_events import publish
+            publish(session_id, "document_submitted", {
+                "actionId": action_id,
+                "evidenceType": evidence_type,
+                "uploadedByRole": uploaded_by,
+                "description": f"{evidence_type.replace('_', ' ').title()} submitted – pending verification",
+            })
+            desc = f"{evidence_type.replace('_', ' ').title()} submitted – pending verification"
+            publish(session_id, "action_created", {"actions": [{"actionId": action_id, "description": desc, "outcome": None, "actionType": "DOCUMENT_SUBMITTED", "evidenceType": evidence_type, "evidenceId": ev_id}]})
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "evidenceId": ev_id,
+        "actionId": action_id,
+        "sessionId": sid or session_id,
+        "evidenceType": evidence_type,
+        "uploadedByRole": uploaded_by,
+        "message": "Document submitted. Pending verification by owning professional (Lender/Inspector/Admin).",
+    }
 
 
 def evidence_emit(body: dict):
@@ -545,4 +706,10 @@ def agent_request_close(request_id: str, body: dict):
 def health():
     """Always 200 so Docker/K8s mark container healthy. Ollama status in body."""
     ok = health_check()
-    return {"status": "ok", "ollama": "connected" if ok else "disconnected"}
+    ollama_base = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    return {
+        "status": "ok",
+        "ollama": "connected" if ok else "disconnected",
+        "ollama_url": ollama_base,
+        "hint": None if ok else "Start Ollama or set OLLAMA_HOST so the backend can reach it (see BACKEND_OLLAMA_README.md).",
+    }

@@ -1,0 +1,42 @@
+# Backend + Ollama only (for S3 + EC2 + CloudFront: frontend on S3, API on EC2)
+# Usage: docker compose -f docker-compose.api-only.yml up -d --build
+
+services:
+  ollama:
+    image: ollama/ollama
+    container_name: intent-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./intent-backend-full-working
+      dockerfile: Dockerfile
+    image: intent-backend:latest
+    container_name: intent-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3}
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-180}
+      # SendGrid (optional): set SENDGRID_API_KEY and SENDGRID_FROM_EMAIL for email
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY:-}
+      - SENDGRID_FROM_EMAIL=${SENDGRID_FROM_EMAIL:-noreply@acentle.com}
+    depends_on:
+      - ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  ollama_data:

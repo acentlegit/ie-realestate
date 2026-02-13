@@ -265,15 +265,15 @@ export default function AgentDashboard() {
             ))}
           </div>
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--stroke)" }}>
-            <div
+        <div
               role="button"
               tabIndex={0}
               onClick={() => { setShowHistory(true); setHandleFilter("history"); }}
               onKeyDown={(e) => e.key === "Enter" && (setShowHistory(true), setHandleFilter("history"))}
-              style={{
+          style={{
                 cursor: "pointer",
                 padding: 8,
-                borderRadius: 8,
+            borderRadius: 8,
                 background: showHistory ? "var(--cool-soft)" : "var(--neutral-soft)",
                 border: showHistory ? "1px solid var(--cool)" : "1px solid var(--stroke)",
                 fontSize: 12,
@@ -313,16 +313,16 @@ export default function AgentDashboard() {
                 <div className="small" style={{ fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>Buyer handles & Property handles</div>
                 <div className="small" style={{ marginBottom: 4 }}><strong>Buyer:</strong> {selectedRequest.userDetails?.whatUserWants || "—"} · {selectedRequest.userDetails?.problemDescription || "—"}</div>
                 <div className="small" style={{ marginTop: 4 }}><strong>Property:</strong> {selectedRequest.userDetails?.payload ? JSON.stringify(selectedRequest.userDetails.payload) : "—"}</div>
-              </div>
+          </div>
               <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
                 <button type="button" className="btn" title="Chat with buyer">💬 Chat</button>
                 <button type="button" className="btn" onClick={() => window.open(`tel:${selectedRequest.userDetails?.phone || ""}`, "_self")} title="Call buyer">📞 Call</button>
                 <button type="button" className="btn primary" onClick={() => setShowVideoCall(true)} title="Video call with buyer">📹 Video call</button>
-              </div>
+        </div>
             </>
           ) : (
-            <div
-              style={{
+          <div
+            style={{
                 padding: 14,
                 borderRadius: 10,
                 background: "var(--neutral-soft)",
@@ -377,7 +377,7 @@ export default function AgentDashboard() {
                         {req.acceptedAt && ` · Accepted ${new Date(req.acceptedAt).toLocaleString()}`}
                       </div>
                       <span style={badge(req.status)}>{req.status}</span>
-                    </div>
+                      </div>
                     <div style={{ display: "flex", gap: 8 }} onClick={(e) => e.stopPropagation()}>
                       {req.status === "PENDING" && (
                         <>
@@ -563,9 +563,9 @@ export default function AgentDashboard() {
               userName={keycloak.tokenParsed?.name || keycloak.tokenParsed?.preferred_username || "Agent"}
               roomName={`request-${selectedRequest.id}`}
             />
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Reject modal – mandatory reason */}
       {rejectModal && (
@@ -610,6 +610,6 @@ export default function AgentDashboard() {
           </div>
         </div>
       )}
-    </div>
+      </div>
   );
 }

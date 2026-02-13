@@ -8,6 +8,8 @@ import {
   selectDecision,
   changeDecision,
   updateActionOutcome,
+  uploadDocument, // Upload ≠ Verify: creates Evidence + DOCUMENT_SUBMITTED; only Lender/Admin/Inspector verify
+  loadActionsByIntent,
   evaluateRisk,
   getExplainability,
   getEvidenceByIntent, // Phase 12
@@ -18,6 +20,7 @@ import {
 } from "../api/intentApi";
 import { createAgentRequest } from "../api/agentRequestApi";
 import { parseVoiceCommand } from "../utils/voiceCommandParser"; // Phase 13.1
+import { addRecentIntentId } from "../utils/recentIntentIds";
 import keycloak from "../auth/keycloakAuth";
 import { useProgressionTree } from "../progression/useProgressionTree";
 import { parseMultipleIntents, createIntentPayload } from "../utils/multiIntentParser"; // Multi-intent support
@@ -633,6 +636,11 @@ export default function Intent() {
     };
   }, [userId]);
 
+  // Push intent id to shared recent list so Seller/Lender/Inspector can pick session like Agent
+  useEffect(() => {
+    if (result?.id) addRecentIntentId(result.id, result.type || "Intent");
+  }, [result?.id, result?.type]);
+
   // Define handleAnalyze FIRST before using it in voice recognition useEffect
   // Optional overrideText: when provided (e.g. from "New search" field), use it instead of input
   const handleAnalyze = useCallback(async (overrideText) => {
@@ -649,11 +657,11 @@ export default function Intent() {
     setDecisions([]);
     setActions([]);
     setLifecycleState(null);
-    setResumeData(null); // Clear resume data for new intent
-    setRiskResult(null); // Phase 11: Clear risk result
-    setExplainabilityResult(null); // Phase 11: Clear explainability result
-    setEvidenceList([]); // Phase 12: Clear evidence
-    setRagResponse(null); // Phase 14: Clear RAG response
+        setResumeData(null); // Clear resume data for new intent
+        setRiskResult(null); // Phase 11: Clear risk result
+        setExplainabilityResult(null); // Phase 11: Clear explainability result
+        setEvidenceList([]); // Phase 12: Clear evidence
+        setRagResponse(null); // Phase 14: Clear RAG response
     intentCompletedEmailSentRef.current = false; // Phase 3: Reset email sent flag for new intent
     actionsFetchedForRef.current.clear(); // Reset action fetch tracking for new intent
 
@@ -1073,8 +1081,8 @@ export default function Intent() {
         try {
           const complianceResult = await checkCompliance(intent);
           setCompliance(complianceResult);
-          const decisionKey = (complianceResult.decision || "").toUpperCase();
-          console.log("[Compliance] decision:", complianceResult.decision, "→ normalized:", decisionKey);
+          const decisionKey = (complianceResult.decision || complianceResult.status || "").toUpperCase();
+          if (!complianceResult.decision && complianceResult.status) console.log("[Compliance] using status as decision:", decisionKey);
 
           // Phase 3: Email Trigger 2 - Compliance Check Result
           if (userEmail) {
@@ -2696,11 +2704,11 @@ export default function Intent() {
 
       // Fetch actions when all decisions are confirmed (use merged list so we don't rely on async setState)
       const decisionsToUse = mergedDecisions;
-      const pendingDecisions = decisionsToUse.filter((d) => d.evolutionState === "PENDING");
+        const pendingDecisions = decisionsToUse.filter((d) => d.evolutionState === "PENDING");
       const confirmedDecisions = decisionsToUse.filter((d) => d.evolutionState === "CONFIRMED" || d.evolutionState === "SELECTED");
-      const currentLifecycleState = (pendingDecisions.length === 0 && confirmedDecisions.length > 0)
-        ? "DECISIONS_MADE"
-        : lifecycleState;
+        const currentLifecycleState = (pendingDecisions.length === 0 && confirmedDecisions.length > 0) 
+          ? "DECISIONS_MADE" 
+          : lifecycleState;
       
       // ✅ CRITICAL: Only fetch actions if lifecycle state changed OR we don't have actions
       // This prevents regeneration when clicking decisions multiple times
@@ -2814,11 +2822,11 @@ export default function Intent() {
     // For pending decisions, allow changing the option (user can then accept the new option)
     // For confirmed or selected decisions, open change modal (reason required for CONFIRMED/SELECTED when using change API)
     if (decisionState === "PENDING" || !decisionState) {
-      setDecisionToChange(decision);
+    setDecisionToChange(decision);
       setNewOptionForChange(newOptionId || null);
-      setChangeReason("");
+    setChangeReason("");
       setError(null);
-      setShowChangeModal(true);
+    setShowChangeModal(true);
     } else if (decisionState === "CONFIRMED" || decisionState === "SELECTED") {
       setDecisionToChange(decision);
       setNewOptionForChange(newOptionId || null);
@@ -2904,18 +2912,25 @@ export default function Intent() {
         userId
       );
 
-      // Update the decision
-      // Update the changed decision in state and lifecycle (don't regenerate all decisions)
+      // Update the decision (backend returns { decisionId, newOptionId, evolutionState, changeReason } at top level, not under .decision)
+      const fromApi = response.decision || response;
+      const newOptionId = fromApi?.newOptionId ?? fromApi?.selectedOptionId ?? newOptionForChange;
+      const evolutionState = (fromApi?.evolutionState === "CHANGED" ? "CONFIRMED" : fromApi?.evolutionState) || "CONFIRMED";
+
       setDecisions((prev) => {
-        const updatedDecisions = prev.map((d) =>
-          d.decisionId === decisionToChange.decisionId ? response.decision : d
-        );
-        
-        // Update lifecycle state based on updated decisions
+        const updatedDecisions = prev.map((d) => {
+          if (d.decisionId !== decisionToChange.decisionId) return d;
+          // Merge so we never put undefined; keep options/type from existing for UI
+          return {
+            ...d,
+            selectedOptionId: newOptionId,
+            evolutionState,
+            options: d.options || decisionToChange.originalDecision?.options || [],
+          };
+        });
+
         const pendingDecisions = updatedDecisions.filter((d) => d.evolutionState === "PENDING");
-        const confirmedDecisions = updatedDecisions.filter((d) => d.evolutionState === "CONFIRMED");
-        
-        if (pendingDecisions.length === 0 && confirmedDecisions.length > 0) {
+        if (pendingDecisions.length === 0 && updatedDecisions.some((d) => d.evolutionState === "CONFIRMED" || d.evolutionState === "SELECTED")) {
           setLifecycleState("DECISIONS_MADE");
         } else if (pendingDecisions.length > 0) {
           setLifecycleState("AWAITING_DECISIONS");
@@ -2970,12 +2985,81 @@ export default function Intent() {
       setNewOptionForChange(null);
       setError(null);
     } catch (err) {
-      setError(err.message || "Failed to change decision");
       console.error("Decision change error:", err);
+      // Apply change locally so UI doesn't go blank (e.g. history session not on server)
+      const decisionId = decisionToChange?.decisionId || decisionToChange?.originalDecision?.decisionId || decisionToChange?.originalDecision?.id;
+      setDecisions((prev) =>
+        prev.map((d) => {
+          if (d.decisionId !== decisionId) return d;
+          return {
+            ...d,
+            selectedOptionId: newOptionForChange,
+            evolutionState: "CONFIRMED",
+            options: d.options || decisionToChange?.originalDecision?.options || [],
+          };
+        })
+      );
+      // Still create agent request when changing to agent1 so it appears on agent dashboard
+      const changedType = (decisionToChange?.originalDecision?.type || decisionToChange?.type || "").toUpperCase();
+      const isAgentChange = changedType === "AGENT_SELECTION" || changedType === "SELECT_AGENT" || changedType.includes("AGENT");
+      if (isAgentChange && newOptionForChange && result) {
+        createAgentRequest({
+          agentId: newOptionForChange,
+          userId: keycloak.tokenParsed?.sub || "unknown-user",
+          intentId: result.id || "unknown",
+          userDetails: { whatUserWants: result.type || "BUY_PROPERTY", payload: result.payload || {}, complianceStatus: compliance?.decision },
+          userEmail: keycloak.tokenParsed?.email || keycloak.tokenParsed?.preferred_username || "",
+        }).catch((e) => console.warn("[Agent Request] Create on change (fallback) failed:", e?.message));
+      }
+      setShowChangeModal(false);
+      setDecisionToChange(null);
+      setNewOptionForChange(null);
+      setChangeReason("");
+      setError("Decision updated here. If this was from History, the server may not have this session.");
     } finally {
       setLoading(false);
     }
   };
+
+  // Document upload: Upload ≠ Verify. Backend creates Evidence + DOCUMENT_SUBMITTED; only Lender/Admin/Inspector verify.
+  const handleDocumentUpload = useCallback(async (intentId, file, evidenceType) => {
+    if (!intentId) {
+      const msg = "Intent not ready. Wait for the page to load, then try again.";
+      setError(msg);
+      console.warn("[Document upload]", msg);
+      return;
+    }
+    try {
+      setError(null);
+      const uploadResult = await uploadDocument(intentId, file, evidenceType, "buyer");
+      // Success: uploadDocument returns parsed body (no res.ok); show message and refresh actions
+      const successMsg = `Document "${file?.name || "file"}" submitted. Pending verification by Lender/Inspector.`;
+      setError(successMsg);
+      setTimeout(() => setError((e) => (e === successMsg ? null : e)), 4000);
+      const data = await loadActionsByIntent(intentId);
+      const loaded = data.actions || [];
+      setActions((prev) => {
+        if (loaded.length >= prev.length && loaded.length > 0) return loaded;
+        if (!uploadResult?.actionId || prev.some((a) => (a.actionId || a.id) === uploadResult.actionId)) return prev;
+        return [
+          ...prev,
+          {
+            actionId: uploadResult.actionId,
+            description: uploadResult.message || "Document submitted – pending verification",
+            outcome: null,
+            actionType: "DOCUMENT_SUBMITTED",
+            evidenceType: uploadResult.evidenceType,
+          },
+        ];
+      });
+    } catch (err) {
+      const msg = err?.message || String(err) || "Upload failed";
+      const displayMsg = msg.startsWith("Upload failed") ? msg : `Upload failed: ${msg}`;
+      setError(displayMsg);
+      console.error("[Document upload]", displayMsg, err);
+      throw err;
+    }
+  }, []);
 
   // Phase 5.4: Handle action outcome
   const handleActionOutcomeClick = (action, outcome) => {
@@ -3321,7 +3405,7 @@ export default function Intent() {
         console.error("[Chat Decision] Error confirming decision:", err);
         setError("Failed to confirm decision. Please try again.");
       }
-    } else {
+                                  } else {
       // No decision match - could be a question or other message
       // For now, just log it (could add AI response here later)
       console.log("[Chat] Message received but no decision match:", message);
@@ -3384,7 +3468,7 @@ export default function Intent() {
     [result, compliance, loanOptions, roiData, routeModelVal]
   );
 
-  return (
+                    return (
     <>
       {/* Multi-Intent Tab Switcher */}
       {multipleIntents.length > 1 && (
@@ -3395,14 +3479,14 @@ export default function Intent() {
           backgroundColor: "#FFFFFF",
           borderBottom: "2px solid #DDE1E3",
           padding: "12px 20px",
-          display: "flex",
+                            display: "flex",
           gap: "8px",
           flexWrap: "wrap",
           boxShadow: "0 2px 4px rgba(0,0,0,0.1)"
         }}>
           <div style={{ fontWeight: 600, color: "#51697A", marginRight: "8px", alignSelf: "center" }}>
             Multiple Intents ({multipleIntents.length}):
-          </div>
+                            </div>
           {multipleIntents.map((intentData, index) => {
             const parsed = intentData.parsedInfo;
             const isActive = index === activeIntentIndex;
@@ -3412,10 +3496,10 @@ export default function Intent() {
             const budgetText = parsed.budget ? `₹${(parsed.budget / 100000).toFixed(0)}L` : "";
             
             return (
-              <button
+                            <button
                 key={index}
                 onClick={() => handleSwitchIntent(index)}
-                style={{
+                              style={{
                   padding: "8px 16px",
                   backgroundColor: isActive ? "#003152" : "#F4FCFD",
                   color: isActive ? "#FFFFFF" : "#003152",
@@ -3426,25 +3510,25 @@ export default function Intent() {
                   fontSize: "13px",
                   transition: "all 0.2s",
                   whiteSpace: "nowrap"
-                }}
-                onMouseEnter={(e) => {
+                              }}
+                              onMouseEnter={(e) => {
                   if (!isActive) {
                     e.currentTarget.style.backgroundColor = "#DDE1E3";
-                  }
-                }}
-                onMouseLeave={(e) => {
+                                }
+                              }}
+                              onMouseLeave={(e) => {
                   if (!isActive) {
                     e.currentTarget.style.backgroundColor = "#F4FCFD";
-                  }
-                }}
-              >
+                                }
+                              }}
+                            >
                 {index + 1}. {intentTypeLabel} {parsed.location}{budgetText ? ` (${budgetText})` : ""}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      
+                            </button>
+                    );
+                  })}
+              </div>
+            )}
+
       <LivingSpaceLayout
         // Engine Data (unchanged)
         result={result}
@@ -3460,6 +3544,7 @@ export default function Intent() {
         onDecisionSelect={(decisionId, optionId, confirm) => handleDecisionSelect(decisionId, optionId, confirm)}
         onConfirmAll={handleConfirmAll}
         onActionOutcome={(action, outcome) => handleActionOutcomeClick(action, outcome)}
+        onDocumentUpload={handleDocumentUpload}
         onDecisionChangeClick={handleDecisionChangeClick}
         onVoiceClick={handleVoiceClick}
         onChatMessage={handleChatMessage} // NEW: Chat-driven decision confirmations
@@ -3526,7 +3611,7 @@ export default function Intent() {
                     
                     {/* New Option Selection */}
                     {decisionToChange?.originalDecision?.options && decisionToChange.originalDecision.options.length > 0 && (
-                      <div style={{ marginBottom: 15 }}>
+              <div style={{ marginBottom: 15 }}>
                         <label style={{ display: "block", marginBottom: 8, fontWeight: 700, color: "#003152" }}>
                           Select New Option (Required):
                         </label>

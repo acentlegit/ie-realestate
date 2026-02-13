@@ -59,10 +59,14 @@ class Action(Base):
     description = Column(Text)
     guidance = Column(Text)
     order_num = Column(Integer, default=0)
-    outcome = Column(String(32), default=None)  # PENDING, COMPLETED, DEFERRED, etc.
+    outcome = Column(String(32), default=None)  # PENDING, COMPLETED, VERIFIED, REJECTED, DEFERRED, etc.
     outcome_reason = Column(Text)
     outcome_user_id = Column(String(128))
     outcome_scheduled_for = Column(DateTime)
+    # Document flow: upload creates DOCUMENT_SUBMITTED; only owning role can set VERIFIED/REJECTED
+    action_type = Column(String(64), default=None)  # TASK | DOCUMENT_SUBMITTED
+    evidence_type = Column(String(64), default=None)  # INCOME_PROOF, BANK_STATEMENTS, KYC, etc.
+    evidence_id = Column(String(64), default=None)  # links to evidence for document preview
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

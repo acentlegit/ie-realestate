@@ -1,10 +1,10 @@
 /**
  * Living Space UI Layout Component
- * 
- * LEFT: Sessions (Buyer, Agent, Lender, Property, Legal)
+ *
+ * LEFT: Sessions, Approvals, Participants (Buyer, Agent, Lender, Property, Legal, History)
  * MIDDLE: Live Communication (Chat + Video + Map + Property Images)
- * RIGHT: Actions + Decisions + Trust Receipt
- * 
+ * RIGHT: Your Buying Journey (Intent, Compliance, Decisions, Actions, Moveout In/Out, Session History)
+ *
  * All engines remain unchanged - only UI wrapper
  */
 
@@ -58,15 +58,33 @@ function formatDecisionTypeLabel(type) {
   return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-// Actions that require document upload for verification (show upload UI only for these)
+// Actions that require document upload (Upload ≠ Verify: buyer submits; Lender/Admin/Inspector verify)
 function actionRequiresDocuments(action) {
   if (!action?.description) return false;
   const d = String(action.description).toLowerCase();
   return (
     d.includes("verify") || d.includes("document") || d.includes("title") ||
     d.includes("deed") || d.includes("loan") || d.includes("registration") ||
-    d.includes("encumbrance") || d.includes("apply for") || d.includes("legal")
+    d.includes("encumbrance") || d.includes("apply for") || d.includes("legal") ||
+    d.includes("income") || d.includes("bank") || d.includes("kyc") || d.includes("identity") || d.includes("address")
   );
+}
+
+// Document action from backend (already submitted – buyer sees pending/verified/rejected only)
+function isDocumentSubmittedAction(action) {
+  return action?.actionType === "DOCUMENT_SUBMITTED" || !!action?.evidenceType;
+}
+
+// Map action description to backend evidenceType (for upload API)
+function descriptionToEvidenceType(description) {
+  if (!description) return "DOCUMENT";
+  const d = String(description).toLowerCase();
+  if (d.includes("income") || d.includes("payslip") || d.includes("salary")) return "INCOME_PROOF";
+  if (d.includes("bank") || d.includes("statement")) return "BANK_STATEMENTS";
+  if (d.includes("kyc") || d.includes("identity") || d.includes("id proof")) return "IDENTITY";
+  if (d.includes("address")) return "ADDRESS_PROOF";
+  if (d.includes("property") || d.includes("title") || d.includes("deed") || d.includes("agreement")) return "PROPERTY_ID";
+  return "DOCUMENT";
 }
 
 // Decision types relevant per intent (show only these in Final Decisions). null = show all.
@@ -117,6 +135,7 @@ export default function LivingSpaceLayout({
   onDecisionSelect,
   onConfirmAll, // Optional: (list of { decisionId, optionId }) => Promise – run sequentially so state updates correctly
   onActionOutcome,
+  onDocumentUpload, // (intentId, file, evidenceType) => Promise – Upload ≠ Verify; backend creates Evidence + DOCUMENT_SUBMITTED action
   onVoiceClick,
   onDecisionChangeClick, // For changing confirmed decisions
   onChatMessage, // NEW: Handler for chat messages (for decision confirmations)
@@ -146,10 +165,12 @@ export default function LivingSpaceLayout({
   const [showMap, setShowMap] = useState(false);
   const [mapCoordinates, setMapCoordinates] = useState(null);
   const [showVideoCall, setShowVideoCall] = useState(false);
-  const [journeyExpanded, setJourneyExpanded] = useState(null); // "intent"|"compliance"|"decisions"|"actions"|"history"|null – click to expand inside Your Buying Journey
+  const [journeyExpanded, setJourneyExpanded] = useState(null); // "intent"|"compliance"|"decisions"|"actions"|"moveout"|"history"|null – click to expand inside Your Buying Journey
   // Upload documents for verification: { [actionId]: Array<{ id, name, size }> }
   const [actionDocuments, setActionDocuments] = useState({});
+  const [uploadError, setUploadError] = useState(null); // show upload errors right in the upload box
   const [showPreview, setShowPreview] = useState(false); // Preview: summary of current session (intent, decisions, actions, RAG, explainability)
+  const [moveoutStatus, setMoveoutStatus] = useState("In"); // Moveout: "In" | "Out" – buyer session right panel
 
   // Role-based access: Get available sessions; append History for previous intent searches
   const availableSessions = useMemo(() => {
@@ -512,6 +533,17 @@ export default function LivingSpaceLayout({
           <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:10}}>
             <div className="title" style={{fontSize:14}}>Sessions</div>
             <span className="pill" style={{fontSize:10, background:"var(--cool-soft)", color:"var(--cool)"}}>{userRole}</span>
+          </div>
+
+          {/* Approvals – left panel */}
+          <div style={{marginBottom:12, paddingBottom:10, borderBottom:"1px solid var(--stroke)"}}>
+            <div className="small" style={{fontSize:11, fontWeight:600, marginBottom:6}}>Approvals</div>
+            <div style={{display:"flex", flexDirection:"column", gap:6, fontSize:12}}>
+              <div style={{padding:8, borderRadius:8, background:"var(--neutral-soft)", border:"1px solid var(--stroke)"}}>
+                <span style={{opacity:0.9}}>Agent / Offer / Doc</span>
+                <div className="small" style={{marginTop:4, opacity:0.7}}>Pending and approved items appear here</div>
+              </div>
+            </div>
           </div>
 
           {/* Participants – compact but readable */}
@@ -1399,11 +1431,14 @@ export default function LivingSpaceLayout({
               {error && activeSession === "buyer" && (
                 <div style={{
                   padding:12,
-                  background:"var(--bad-soft)",
+                  background: (error.includes("submitted") || error.includes("Pending verification")) ? "var(--good-soft)" : "var(--bad-soft)",
                   borderRadius:8,
-                  border:"1px solid var(--bad)"
+                  border: (error.includes("submitted") || error.includes("Pending verification")) ? "1px solid var(--good)" : "1px solid var(--bad)"
                 }}>
-                  <div className="small" style={{color:"var(--bad)"}}><strong>Error:</strong> {error}</div>
+                  <div className="small" style={{ color: (error.includes("submitted") || error.includes("Pending verification")) ? "var(--good)" : "var(--bad)" }}>
+                    {(error.includes("submitted") || error.includes("Pending verification")) ? "✓ " : ""}
+                    {error.includes("submitted") || error.includes("Pending verification") ? error : <><strong>Error:</strong> {error}</>}
+                  </div>
                 </div>
               )}
             </div>
@@ -1654,47 +1689,90 @@ export default function LivingSpaceLayout({
                 >
                   <span style={{ fontWeight: "bold", fontSize: 13 }}>4.</span>
                   <span style={{ flex: 1, fontSize: 13 }}>Actions</span>
-                  <span className="pill" style={{ fontSize: 11 }}>{intentFilteredActions.length ? intentFilteredActions.filter(a => a.outcome === "COMPLETED" || a.outcome === "CONFIRMED").length + "/" + intentFilteredActions.length : "—"}</span>
+                  <span className="pill" style={{ fontSize: 11 }}>{intentFilteredActions.length ? intentFilteredActions.filter(a => ["COMPLETED", "CONFIRMED", "VERIFIED", "REJECTED"].includes(a.outcome)).length + "/" + intentFilteredActions.length : "—"}</span>
                   <span style={{ fontSize: 12 }}>{journeyExpanded === "actions" ? "▼" : "▶"}</span>
                 </div>
                 {journeyExpanded === "actions" && (
                   <div style={{ marginTop: 6, padding: 12, borderRadius: 8, background: "var(--neutral-soft)", border: "1px solid var(--stroke)", overflowX: "auto", minWidth: 280 }}>
                     {intentFilteredActions.length > 0 ? (() => {
                       const actionMap = new Map();
-                      intentFilteredActions.forEach(a => { const id = a.actionId || a.id; const done = a.outcome === "COMPLETED" || a.outcome === "CONFIRMED"; if (!actionMap.has(id)) actionMap.set(id, a); else { const ex = actionMap.get(id); if ((ex.outcome === "COMPLETED" || ex.outcome === "CONFIRMED") && !done) return; actionMap.set(id, a); } });
+                      intentFilteredActions.forEach(a => { const id = a.actionId || a.id; const done = a.outcome === "COMPLETED" || a.outcome === "CONFIRMED" || a.outcome === "VERIFIED" || a.outcome === "REJECTED"; if (!actionMap.has(id)) actionMap.set(id, a); else { const ex = actionMap.get(id); if ((ex.outcome === "COMPLETED" || ex.outcome === "CONFIRMED" || ex.outcome === "VERIFIED" || ex.outcome === "REJECTED") && !done) return; actionMap.set(id, a); } });
                       const list = Array.from(actionMap.values()).sort((a, b) => (a.order || a.sequence || 999) - (b.order || b.sequence || 999));
                       return (
                         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                           {list.map((action, i) => {
-                            const done = action.outcome === "COMPLETED" || action.outcome === "CONFIRMED";
+                            const done = action.outcome === "COMPLETED" || action.outcome === "CONFIRMED" || action.outcome === "VERIFIED";
+                            const docSubmitted = isDocumentSubmittedAction(action);
+                            const docUploadType = actionRequiresDocuments(action) && !docSubmitted;
                             const prev = i > 0 ? list[i - 1] : null;
-                            const locked = prev && prev.outcome !== "COMPLETED" && prev.outcome !== "CONFIRMED" && prev.outcome !== "SKIPPED";
+                            const hasAnyDocSubmitted = list.some((a) => isDocumentSubmittedAction(a));
+                            const prevStepDone = !prev ||
+                              prev.outcome === "COMPLETED" || prev.outcome === "CONFIRMED" || prev.outcome === "SKIPPED" || prev.outcome === "VERIFIED" || prev.outcome === "REJECTED" ||
+                              prev.actionType === "DOCUMENT_SUBMITTED" || !!prev.evidenceType ||
+                              (actionRequiresDocuments(prev) && hasAnyDocSubmitted);
+                            const locked = prev && !prevStepDone;
                             const actionId = action.actionId || action.id || `${action.description}-${action.order}`;
-                            const showUpload = actionRequiresDocuments(action) && !locked;
+                            const showUpload = docUploadType && !locked && onDocumentUpload && result?.id;
                             const docs = actionDocuments[actionId] || [];
                             const addDocs = (files) => {
                               if (!files?.length) return;
-                              const newEntries = Array.from(files).map((f, idx) => ({ id: `${actionId}-${Date.now()}-${idx}`, name: f.name, size: f.size }));
+                              const newEntries = Array.from(files).map((f, idx) => ({ id: `${actionId}-${Date.now()}-${idx}`, name: f.name, size: f.size, file: f }));
                               setActionDocuments(prev => ({ ...prev, [actionId]: [...(prev[actionId] || []), ...newEntries] }));
                             };
                             const removeDoc = (id) => setActionDocuments(prev => ({ ...prev, [actionId]: (prev[actionId] || []).filter(d => d.id !== id) }));
+                            const uploadStatus = actionDocuments[`${actionId}-uploading`];
                             return (
                               <div key={action.actionId || actionId} style={{ opacity: locked ? 0.5 : 1, padding: 12, borderRadius: 8, borderLeft: !locked && !action.outcome ? "4px solid var(--primary)" : "none", background: "var(--neutral-soft)" }}>
                                 <div style={{ fontSize: 15, lineHeight: 1.5, fontWeight: 500, marginBottom: 8, wordBreak: "break-word", overflowWrap: "break-word" }}>{locked && "🔒 "}{action.description || "Action"}</div>
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                                  <span className="pill" style={{ fontSize: 13, padding: "4px 10px", background: done ? "var(--good-soft)" : "var(--neutral-soft)", color: done ? "var(--good)" : "var(--muted)" }}>{locked ? "Locked" : (action.outcome || "Ready")}</span>
-                                  {!action.outcome && !locked && onActionOutcome && <><button type="button" className="btn primary" style={{ fontSize: 13, padding: "8px 14px" }} onClick={() => onActionOutcome(action, "COMPLETED")} disabled={loading}>Done</button><button type="button" className="btn" style={{ fontSize: 13, padding: "8px 12px" }} onClick={() => onActionOutcome(action, "FAILED")} disabled={loading}>Fail</button></>}
+                                  <span className="pill" style={{ fontSize: 13, padding: "4px 10px", background: done || action.outcome === "VERIFIED" ? "var(--good-soft)" : action.outcome === "REJECTED" ? "var(--bad-soft)" : "var(--neutral-soft)", color: done || action.outcome === "VERIFIED" ? "var(--good)" : action.outcome === "REJECTED" ? "var(--bad)" : "var(--muted)" }}>{locked ? "Locked" : docSubmitted ? (action.outcome || "Submitted – pending verification") : (action.outcome || "Ready")}</span>
+                                  {!action.outcome && !locked && onActionOutcome && !docUploadType && !docSubmitted && <><button type="button" className="btn primary" style={{ fontSize: 13, padding: "8px 14px" }} onClick={() => onActionOutcome(action, "COMPLETED")} disabled={loading}>Done</button><button type="button" className="btn" style={{ fontSize: 13, padding: "8px 12px" }} onClick={() => onActionOutcome(action, "FAILED")} disabled={loading}>Fail</button></>}
                                 </div>
                                 {showUpload && (
                                   <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--stroke)" }}>
-                                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--muted)" }}>Upload documents for verification</div>
+                                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: "var(--muted)" }}>Submit document (pending verification by Lender/Admin/Inspector)</div>
+                                    <div className="small" style={{ marginBottom: 6, color: "var(--muted)" }}>PDF, images, or DOC/DOCX.</div>
                                     <input
                                       type="file"
                                       accept=".pdf,image/*,.doc,.docx"
                                       multiple
-                                      onChange={(e) => { addDocs(e.target.files || []); e.target.value = ""; }}
+                                      disabled={!!uploadStatus}
+                                      onChange={(e) => {
+                                        const input = e.target;
+                                        const fileList = input.files;
+                                        const fileArray = fileList && fileList.length ? Array.from(fileList) : [];
+                                        setUploadError(null);
+                                        if (!fileArray.length || !onDocumentUpload) {
+                                          if (!fileArray.length) console.warn("[Document upload] No files selected (or selection was reset)");
+                                          input.value = "";
+                                          return;
+                                        }
+                                        input.value = "";
+                                        if (!result?.id) {
+                                          onDocumentUpload("", fileArray[0], "DOCUMENT").catch(() => {});
+                                          return;
+                                        }
+                                        addDocs(fileArray);
+                                        const evidenceType = descriptionToEvidenceType(action.description);
+                                        setActionDocuments(prev => ({ ...prev, [`${actionId}-uploading`]: true }));
+                                        console.log("[Document upload] Starting upload for intent:", result.id, "files:", fileArray.map(f => f.name));
+                                        Promise.all(fileArray.map((file) => onDocumentUpload(result.id, file, evidenceType)))
+                                          .then(() => { setActionDocuments(prev => ({ ...prev, [`${actionId}-uploading`]: false })); setUploadError(null); })
+                                          .catch((err) => {
+                                            setActionDocuments(prev => ({ ...prev, [`${actionId}-uploading`]: false }));
+                                            const msg = err?.message || String(err) || "Upload failed";
+                                            setUploadError(msg);
+                                            console.error("[Document upload]", msg, err);
+                                          });
+                                      }}
                                       style={{ fontSize: 12, marginBottom: 8, maxWidth: "100%" }}
                                     />
+                                    {uploadStatus && <span className="small" style={{ display: "block", marginBottom: 8, color: "var(--muted)" }}>Uploading…</span>}
+                                    {(uploadError || (error && !error.includes("submitted"))) && (
+                                      <div className="small" style={{ marginTop: 8, padding: 8, background: "var(--bad-soft)", color: "var(--bad)", borderRadius: 6 }}>
+                                        {uploadError || error}
+                                      </div>
+                                    )}
                                     {docs.length > 0 && (
                                       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
                                         {docs.map((d) => (
@@ -1719,7 +1797,47 @@ export default function LivingSpaceLayout({
                 )}
               </div>
 
-              {/* 5. Session History – what we searched, got, decided, and completed */}
+              {/* 5. Moveout – In / Out status */}
+              <div>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setJourneyExpanded(journeyExpanded === "moveout" ? null : "moveout")}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setJourneyExpanded(journeyExpanded === "moveout" ? null : "moveout"); }}
+                  style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderRadius: 8, cursor: "pointer", background: journeyExpanded === "moveout" ? "var(--cool-soft)" : "var(--neutral-soft)", border: "1px solid var(--stroke)" }}
+                >
+                  <span style={{ fontWeight: "bold", fontSize: 13 }}>5.</span>
+                  <span style={{ flex: 1, fontSize: 13 }}>Moveout</span>
+                  <span className="pill" style={{ fontSize: 11, background: moveoutStatus === "Out" ? "var(--good-soft)" : "var(--neutral-soft)", color: moveoutStatus === "Out" ? "var(--good)" : "var(--muted)" }}>{moveoutStatus}</span>
+                  <span style={{ fontSize: 12 }}>{journeyExpanded === "moveout" ? "▼" : "▶"}</span>
+                </div>
+                {journeyExpanded === "moveout" && (
+                  <div style={{ marginTop: 6, padding: 12, borderRadius: 8, background: "var(--neutral-soft)", border: "1px solid var(--stroke)" }}>
+                    <div style={{ fontSize: 12, marginBottom: 10 }}>Status: In this flow or moved out?</div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "8px 16px", background: moveoutStatus === "In" ? "var(--cool-soft)" : "var(--card)", border: moveoutStatus === "In" ? "1px solid var(--cool)" : "1px solid var(--stroke)" }}
+                        onClick={() => setMoveoutStatus("In")}
+                      >
+                        In
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "8px 16px", background: moveoutStatus === "Out" ? "var(--good-soft)" : "var(--card)", border: moveoutStatus === "Out" ? "1px solid var(--good)" : "1px solid var(--stroke)" }}
+                        onClick={() => setMoveoutStatus("Out")}
+                      >
+                        Out
+                      </button>
+                    </div>
+                    <div className="small" style={{ marginTop: 8, opacity: 0.8 }}>{moveoutStatus === "In" ? "You are still in this buying journey." : "You have moved out / completed this flow."}</div>
+                  </div>
+                )}
+              </div>
+
+              {/* 6. Session History – what we searched, got, decided, and completed */}
               <div>
                 <div
                   role="button"
@@ -1728,7 +1846,7 @@ export default function LivingSpaceLayout({
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setJourneyExpanded(journeyExpanded === "history" ? null : "history"); }}
                   style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderRadius: 8, cursor: "pointer", background: journeyExpanded === "history" ? "var(--cool-soft)" : "var(--neutral-soft)", border: "1px solid var(--stroke)" }}
                 >
-                  <span style={{ fontWeight: "bold", fontSize: 13 }}>5.</span>
+                  <span style={{ fontWeight: "bold", fontSize: 13 }}>6.</span>
                   <span style={{ flex: 1, fontSize: 13 }}>Session History</span>
                   <span style={{ fontSize: 12 }}>{journeyExpanded === "history" ? "▼" : "▶"}</span>
                 </div>

@@ -9,11 +9,16 @@ import { useNavigate } from "react-router-dom";
 import { ThreeColumnLayout } from "../layouts/ThreeColumnLayout";
 import { ROLE_SPECS, ROLE_IDS, AUTH_ROLE_TO_SPEC_ID } from "./roleLayoutSpec";
 import { logout } from "../auth/keycloakAuth";
+import Agent from "../screens/Agent";
+import Seller from "../screens/Seller";
+import Lender from "../screens/Lender";
+import Title from "../screens/Title";
+import Admin from "../screens/Admin";
 import "../styles/living-space.css";
 
-function LeftPanelContent({ roleId }) {
+function LeftPanelContent({ roleId, activeItem, onActiveItemChange }) {
   const spec = ROLE_SPECS[roleId];
-  const [activeItem, setActiveItem] = useState(spec?.leftItems?.[0] ?? "");
+  const current = activeItem ?? spec?.leftItems?.[0] ?? "";
   if (!spec) return null;
   return (
     <>
@@ -26,11 +31,11 @@ function LeftPanelContent({ roleId }) {
           <button
             key={item}
             type="button"
-            onClick={() => setActiveItem(item)}
+            onClick={() => onActiveItemChange?.(item)}
             className="roomItem"
             style={{
-              background: activeItem === item ? "var(--cool-soft)" : "var(--card)",
-              borderColor: activeItem === item ? "var(--cool)" : "var(--stroke)",
+              background: current === item ? "var(--cool-soft)" : "var(--card)",
+              borderColor: current === item ? "var(--cool)" : "var(--stroke)",
             }}
           >
             {item}
@@ -41,9 +46,16 @@ function LeftPanelContent({ roleId }) {
   );
 }
 
-function MiddlePanelContent({ roleId, onOpenIntent }) {
+function MiddlePanelContent({ roleId, onOpenIntent, agentFilterBy, onAgentSelectRequest }) {
   const spec = ROLE_SPECS[roleId];
   if (!spec) return null;
+  // Real-time, action-driven dashboards (same session, same events)
+  if (roleId === "agent") return <Agent filterBy={agentFilterBy} onSelectRequest={onAgentSelectRequest} />;
+  if (roleId === "seller") return <Seller />;
+  if (roleId === "lender") return <Lender />;
+  if (roleId === "inspector") return <Title />;
+  if (roleId === "company_admin" || roleId === "super_admin") return <Admin />;
+  // Buyer: static middle with Open Living Space
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid var(--stroke)", paddingBottom: 12, marginBottom: 16 }}>
@@ -93,26 +105,52 @@ function MiddlePanelContent({ roleId, onOpenIntent }) {
   );
 }
 
-function RightPanelContent({ roleId }) {
+function RightPanelContent({ roleId, agentSelectedRequest }) {
   const spec = ROLE_SPECS[roleId];
   if (!spec) return null;
+  // Agent Journey: highlight step based on selected request status (steps: Request received, Accepted/Rejected, Site visit, Offer negotiation, Closed)
+  const agentStepIndex = roleId === "agent" && agentSelectedRequest
+    ? (agentSelectedRequest.status === "PENDING" ? 0 : agentSelectedRequest.status === "REJECTED" ? 1 : agentSelectedRequest.status === "IN_PROGRESS" ? 2 : agentSelectedRequest.status === "CLOSED" ? 4 : 2)
+    : -1;
   return (
     <>
       <div className="title" style={{ fontSize: 14, marginBottom: 12 }}>{spec.rightTitle}</div>
       <ol style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-        {spec.rightSteps.map((step, i) => (
-          <li
-            key={step}
-            className="card"
-            style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", fontSize: 12 }}
-          >
-            <span className="pill" style={{ minWidth: 24, height: 24, justifyContent: "center", fontWeight: 700 }}>
-              {i + 1}
-            </span>
-            <span>{step}</span>
-            <span style={{ marginLeft: "auto", opacity: 0.6 }}>→</span>
-          </li>
-        ))}
+        {spec.rightSteps.map((step, i) => {
+          const isActive = roleId === "agent" && agentStepIndex === i;
+          const isDone = roleId === "agent" && agentStepIndex >= 0 && i < agentStepIndex;
+          return (
+            <li
+              key={step}
+              className="card"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "10px 12px",
+                fontSize: 12,
+                borderLeft: isActive ? "3px solid var(--cool)" : "3px solid transparent",
+                background: isActive ? "var(--cool-soft)" : isDone ? "var(--good-soft)" : "var(--card)",
+              }}
+            >
+              <span
+                className="pill"
+                style={{
+                  minWidth: 26,
+                  height: 26,
+                  justifyContent: "center",
+                  fontWeight: 700,
+                  background: isActive ? "var(--cool)" : isDone ? "var(--good)" : "var(--neutral-soft)",
+                  color: isActive || isDone ? "#fff" : "var(--text)",
+                }}
+              >
+                {isDone ? "✓" : i + 1}
+              </span>
+              <span style={{ flex: 1, fontWeight: isActive ? 600 : 400 }}>{step}</span>
+              {!isDone && <span style={{ opacity: 0.5 }}>→</span>}
+            </li>
+          );
+        })}
       </ol>
     </>
   );
@@ -130,6 +168,8 @@ export default function RoleLayoutView({ authRole, initialRoleId, showRoleSwitch
     return specId || AUTH_ROLE_TO_SPEC_ID.buyer || "buyer";
   }, [authRole, initialRoleId, showRoleSwitcher]);
   const [roleId, setRoleId] = useState(resolvedSpecId);
+  const [leftActiveItem, setLeftActiveItem] = useState(null);
+  const [agentSelectedRequest, setAgentSelectedRequest] = useState(null);
 
   const effectiveRoleId = showRoleSwitcher ? roleId : resolvedSpecId;
   const spec = ROLE_SPECS[effectiveRoleId];
@@ -177,9 +217,22 @@ export default function RoleLayoutView({ authRole, initialRoleId, showRoleSwitch
           <button type="button" className="btn" onClick={handleLogout}>Logout</button>
         </>
       }
-      leftPanel={<LeftPanelContent roleId={effectiveRoleId} />}
-      middlePanel={<MiddlePanelContent roleId={effectiveRoleId} onOpenIntent={effectiveRoleId === "buyer" ? handleOpenIntent : null} />}
-      rightPanel={<RightPanelContent roleId={effectiveRoleId} />}
+      leftPanel={
+        <LeftPanelContent
+          roleId={effectiveRoleId}
+          activeItem={leftActiveItem}
+          onActiveItemChange={setLeftActiveItem}
+        />
+      }
+      middlePanel={
+        <MiddlePanelContent
+          roleId={effectiveRoleId}
+          onOpenIntent={effectiveRoleId === "buyer" ? handleOpenIntent : null}
+          agentFilterBy={effectiveRoleId === "agent" ? (leftActiveItem ?? spec?.leftItems?.[0]) : null}
+          onAgentSelectRequest={effectiveRoleId === "agent" ? setAgentSelectedRequest : null}
+        />
+      }
+      rightPanel={<RightPanelContent roleId={effectiveRoleId} agentSelectedRequest={effectiveRoleId === "agent" ? agentSelectedRequest : null} />}
     />
   );
 }
