@@ -1,9 +1,0 @@
-
-name: intent_mobile
-environment:
-  sdk: ">=3.0.0"
-dependencies:
-  flutter:
-    sdk: flutter
-  flutter_appauth: ^6.0.0
-  http: ^1.0.0

@@ -33,3 +33,14 @@ venv/
 Archive/
 Zip files/
 *.zip
+
+# Unused / alternate packages (not used by intent-backend + intent-frontend-full-working)
+intent-platform-enterprise-complete/
+intent-platform-github-monorepo/
+intent-ui-enterprise-complete/
+scripts/
+
+# Unused / legacy packages (not used by intent-backend or intent-frontend)
+intent-platform-enterprise-complete/
+intent-platform-github-monorepo/
+intent-ui-enterprise-complete/
