@@ -1518,7 +1518,7 @@ export default function LivingSpaceLayout({
               </div>
               <VideoCall 
                 userName={keycloak.tokenParsed?.name || keycloak.tokenParsed?.preferred_username || "User"}
-                roomName={`intent-${result?.id || "default"}-${activeSession}`}
+                roomName={`intent-${result?.id || "default"}`}
               />
             </div>
           )}

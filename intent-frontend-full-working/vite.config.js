@@ -22,8 +22,8 @@ export default defineConfig({
       '/api/evidence': { target: 'http://localhost:7007', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/evidence/, '') },
       // Email: unified backend (8000) handles SendGrid; no separate email service needed
       '/api/email': { target: `http://localhost:${process.env.VITE_UNIFIED_ENGINE_PORT || 8000}`, changeOrigin: true },
-      // Video (LiveKit token): proxy /api/video -> token server so same-origin in dev
-      '/api/video': { target: 'http://localhost:3001', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/video/, '') },
+      // Video (LiveKit token): proxy /api/video -> token server on 3010 (avoids Vite fallback ports 3001–3005)
+      '/api/video': { target: 'http://localhost:3010', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/video/, '') },
       // RERA (data.gov.in): proxy to avoid CORS when calling from browser
       '/api/rera': { target: 'https://api.data.gov.in', changeOrigin: true, rewrite: (path) => path.replace(/^\/api\/rera/, '') },
     },

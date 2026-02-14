@@ -18,33 +18,36 @@ if (import.meta.env.DEV && !useRemoteBackendInDev && !useDirectBackendInDev) {
 const USE_UNIFIED_ENGINE = import.meta.env.VITE_USE_UNIFIED_ENGINE === "true" ||
   (import.meta.env.DEV && import.meta.env.VITE_USE_UNIFIED_ENGINE !== "false");
 
+// Avoid double /v1 when UNIFIED_ENGINE_URL already ends with /v1 (e.g. production base path)
+const _engineBase = (UNIFIED_ENGINE_URL || "").replace(/\/v1\/?$/, "");
+const _v1 = _engineBase ? `${_engineBase}/v1` : "/v1";
+
 // Production: Use relative paths via Nginx (/api/...)
 // Development: Use localhost URLs
 const isProduction = import.meta.env.MODE === 'production' || import.meta.env.PROD;
 const API_BASE = import.meta.env.VITE_API_BASE || (isProduction ? '' : "http://localhost:8000");
 
-// Engine URLs - Support environment variables or use relative paths in production
+// Engine URLs - Support environment variables or use relative paths in production (single /v1 prefix)
 const INTENT_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1/intent` 
+  ? `${_v1}/intent` 
   : (import.meta.env.VITE_INTENT_ENGINE_URL || (isProduction ? '/api/intent' : "http://localhost:7001"));
 const COMPLIANCE_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1/compliance` 
+  ? `${_v1}/compliance` 
   : (import.meta.env.VITE_COMPLIANCE_ENGINE_URL || (isProduction ? '/api/compliance' : "http://localhost:7002"));
 const DECISION_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1` 
+  ? _v1 
   : (import.meta.env.VITE_DECISION_ENGINE_URL || (isProduction ? '/api/decision' : "http://localhost:7003"));
 const ACTION_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1` 
+  ? _v1 
   : (import.meta.env.VITE_ACTION_ENGINE_URL || (isProduction ? '/api/action' : "http://localhost:7004"));
 const RISK_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1/risk` 
+  ? `${_v1}/risk` 
   : (import.meta.env.VITE_RISK_ENGINE_URL || (isProduction ? '/api/risk' : "http://localhost:7005"));
-// In dev, use /api/explainability so Vite proxies to engine (7006). Avoids ERR_CONNECTION_REFUSED when engine is down.
 const EXPLAINABILITY_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1/explainability` 
+  ? `${_v1}/explainability` 
   : (import.meta.env.VITE_EXPLAINABILITY_ENGINE_URL || "/api/explainability");
 const EVIDENCE_ENGINE_URL = USE_UNIFIED_ENGINE 
-  ? `${UNIFIED_ENGINE_URL}/v1` 
+  ? _v1 
   : (import.meta.env.VITE_EVIDENCE_ENGINE_URL || (isProduction ? '/api/evidence' : "http://localhost:7007")); // Phase 12
 
 // Phase 14: RAG Integration - Ollama base URL (configurable)

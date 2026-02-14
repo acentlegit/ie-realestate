@@ -12,15 +12,16 @@ fi
 echo "✅ Docker is running"
 echo ""
 
-# Try to find docker-compose.yml with Keycloak
+# Try to find docker-compose.yml with Keycloak (project root or backend)
 KEYCLOAK_COMPOSE=""
-if [ -f "/Users/bhanukiran/Downloads/ACENTLE/UiP/URIP/Updated Code/RealEstate Intent AI Platform/intent-platform-github-monorepo/backend/docker-compose.yml" ]; then
-    KEYCLOAK_COMPOSE="/Users/bhanukiran/Downloads/ACENTLE/UiP/URIP/Updated Code/RealEstate Intent AI Platform/intent-platform-github-monorepo/backend/docker-compose.yml"
-    cd "/Users/bhanukiran/Downloads/ACENTLE/UiP/URIP/Updated Code/RealEstate Intent AI Platform/intent-platform-github-monorepo/backend"
-elif [ -f "/Users/bhanukiran/Downloads/ACENTLE/UiP/uip-main/docker-compose.yml" ]; then
-    KEYCLOAK_COMPOSE="/Users/bhanukiran/Downloads/ACENTLE/UiP/uip-main/docker-compose.yml"
-    cd /Users/bhanukiran/Downloads/ACENTLE/UiP/uip-main
-fi
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+for candidate in "$PROJECT_ROOT/intent-backend-full-working/docker-compose.yml" "$PROJECT_ROOT/docker-compose.yml"; do
+  if [ -f "$candidate" ] && grep -qi keycloak "$candidate" 2>/dev/null; then
+    KEYCLOAK_COMPOSE="$candidate"
+    cd "$(dirname "$candidate")" || true
+    break
+  fi
+done
 
 if [ -z "$KEYCLOAK_COMPOSE" ]; then
     echo "⚠️  No docker-compose.yml found. Starting Keycloak with default command..."

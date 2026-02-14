@@ -11,19 +11,13 @@ initKeycloak()
   .then((authenticated) => {
     console.log("Auth initialized, authenticated:", authenticated);
     // Always render app (mock auth always returns true, Keycloak handles redirects)
-    ReactDOM.createRoot(document.getElementById("root")).render(
-      <React.StrictMode>
-        <App />
-      </React.StrictMode>
-    );
+    // StrictMode off to avoid video double-mount → leave-reconnect loops
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
   })
   .catch((error) => {
     console.error("Auth initialization error:", error);
     // Even on error, try to render with mock auth
     console.warn("Rendering app anyway - may use mock auth");
-    ReactDOM.createRoot(document.getElementById("root")).render(
-      <React.StrictMode>
-        <App />
-      </React.StrictMode>
-    );
+    // StrictMode off to avoid video double-mount → leave-reconnect loops
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
   });

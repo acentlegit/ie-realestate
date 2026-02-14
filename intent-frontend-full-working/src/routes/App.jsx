@@ -4,6 +4,7 @@ import Dashboard from "../screens/Dashboard";
 import Intent from "../screens/Intent";
 import IntentLivingSpace from "../screens/IntentLivingSpace";
 import RoleLayoutView from "../roles/RoleLayoutView";
+import VideoJoinPage from "../screens/VideoJoinPage";
 import { isAuthenticated, getRole } from "../auth/keycloakAuth";
 
 function PrivateRoute({ children }) {
@@ -37,6 +38,8 @@ export default function App() {
           path="/"
           element={isAuthenticated() ? <AuthRedirect /> : <Login />}
         />
+        {/* Public: 3rd person joins video call via link from buyer/agent (no login) */}
+        <Route path="/video-join" element={<VideoJoinPage />} />
         {/* Dashboard: buyer never sees it — redirect to /intent; other roles see role dashboard */}
         <Route
           path="/dashboard"

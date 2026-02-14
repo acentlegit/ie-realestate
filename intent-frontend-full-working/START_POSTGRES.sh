@@ -10,14 +10,23 @@ echo ""
 if command -v docker &> /dev/null; then
   echo "✅ Docker found"
   
-  # Check for backend docker-compose.yml (has PostgreSQL)
-  BACKEND_COMPOSE="/Users/bhanukiran/Downloads/ACENTLE/UiP/URIP/Updated Code/RealEstate Intent AI Platform/intent-platform-github-monorepo/backend/docker-compose.yml"
-  
-  if [ -f "$BACKEND_COMPOSE" ]; then
-    echo "📄 Found docker-compose.yml in backend directory"
+  # Check for docker-compose with PostgreSQL (project root or backend)
+  PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+  BACKEND_COMPOSE="$PROJECT_ROOT/intent-backend-full-working/docker-compose.yml"
+  ROOT_COMPOSE="$PROJECT_ROOT/docker-compose.yml"
+  if [ -f "$BACKEND_COMPOSE" ] && grep -q postgres "$BACKEND_COMPOSE" 2>/dev/null; then
+    COMPOSE_FILE="$BACKEND_COMPOSE"
+  elif [ -f "$ROOT_COMPOSE" ] && grep -q postgres "$ROOT_COMPOSE" 2>/dev/null; then
+    COMPOSE_FILE="$ROOT_COMPOSE"
+  else
+    COMPOSE_FILE=""
+  fi
+
+  if [ -n "$COMPOSE_FILE" ]; then
+    echo "📄 Found docker-compose with PostgreSQL"
     echo ""
     echo "Starting PostgreSQL with Docker Compose..."
-    cd "$(dirname "$BACKEND_COMPOSE")" || exit 1
+    cd "$(dirname "$COMPOSE_FILE")" || exit 1
     docker-compose up -d postgres
     
     echo ""
@@ -44,7 +53,7 @@ if command -v docker &> /dev/null; then
       echo "Check logs: docker-compose logs postgres"
     fi
   else
-    echo "⚠️  docker-compose.yml not found in backend directory"
+    echo "⚠️  No docker-compose with PostgreSQL found in project"
     echo ""
     echo "Trying to start PostgreSQL with Docker directly..."
     docker run -d \
